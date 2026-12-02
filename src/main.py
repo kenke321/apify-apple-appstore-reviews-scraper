@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import xml.etree.ElementTree as ET
 from typing import Any
 
 import httpx
@@ -12,7 +13,8 @@ HEADERS = {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     ),
-    "Accept": "application/json, text/plain, */*",
+    "Accept": "application/json, application/atom+xml, application/xml, text/xml, */*",
+    "Accept-Language": "en-US,en;q=0.9",
 }
 
 APP_ID_RE = re.compile(r"(?:id)?(\d{6,12})")
@@ -63,8 +65,112 @@ async def search_apps(
         return []
 
 
+def parse_xml_entries(xml_bytes: bytes) -> list[dict[str, Any]]:
+    """Parse Apple RSS Atom XML into the same normalized entry structure as JSON."""
+    entries: list[dict[str, Any]] = []
+    try:
+        root = ET.fromstring(xml_bytes)
+    except Exception:
+        return entries
+    for elem in root:
+        if elem.tag.split("}")[-1] != "entry":
+            continue
+        item: dict[str, str] = {}
+        author_name = ""
+        for child in elem:
+            tag = child.tag.split("}")[-1]
+            if tag == "author":
+                for ac in child:
+                    if ac.tag.split("}")[-1] == "name" and ac.text:
+                        author_name = ac.text.strip()
+            elif child.text:
+                if tag == "content" and child.attrib.get("type") == "html":
+                    continue
+                item[tag] = child.text.strip()
+        if "rating" not in item:
+            continue
+        entries.append(
+            {
+                "id": {"label": item.get("id", "")},
+                "im:rating": {"label": item.get("rating", "0")},
+                "title": {"label": item.get("title", "")},
+                "content": {"label": item.get("content", "")},
+                "author": {"name": {"label": author_name}},
+                "im:version": {"label": item.get("version", "")},
+                "updated": {"label": item.get("updated", "")},
+                "im:voteSum": {"label": item.get("voteSum", "0")},
+            }
+        )
+    return entries
+
+
+async def fetch_page_entries(
+    direct_client: httpx.AsyncClient,
+    proxy_config: Any | None,
+    country: str,
+    app_id: str,
+    page: int,
+) -> list[dict[str, Any]]:
+    json_url = (
+        f"https://itunes.apple.com/{country}/rss/customerreviews/"
+        f"page={page}/id={app_id}/sortby=mostrecent/json"
+    )
+    xml_url = (
+        f"https://itunes.apple.com/{country}/rss/customerreviews/"
+        f"page={page}/id={app_id}/sortby=mostrecent/xml"
+    )
+
+    # 1. Try direct JSON
+    try:
+        r = await direct_client.get(json_url, timeout=15.0)
+        if r.status_code == 200:
+            entries = (r.json().get("feed") or {}).get("entry") or []
+            if isinstance(entries, dict):
+                entries = [entries]
+            if entries:
+                return entries
+        else:
+            Actor.log.warning(f"Direct RSS JSON HTTP {r.status_code} (page={page}, app={app_id})")
+    except Exception as exc:
+        Actor.log.warning(f"Direct RSS JSON error: {exc}")
+
+    # 2. Try direct XML
+    try:
+        r = await direct_client.get(xml_url, timeout=15.0)
+        if r.status_code == 200:
+            entries = parse_xml_entries(r.content)
+            if entries:
+                return entries
+        else:
+            Actor.log.warning(f"Direct RSS XML HTTP {r.status_code} (page={page}, app={app_id})")
+    except Exception as exc:
+        Actor.log.warning(f"Direct RSS XML error: {exc}")
+
+    # 3. Retry via Apify Proxy (when running in Apify Cloud)
+    if proxy_config is not None:
+        for attempt in range(2):
+            proxy_url = await proxy_config.new_url()
+            try:
+                async with httpx.AsyncClient(
+                    headers=HEADERS, proxy=proxy_url, follow_redirects=True, timeout=20.0
+                ) as pclient:
+                    r = await pclient.get(json_url)
+                    if r.status_code == 200:
+                        entries = (r.json().get("feed") or {}).get("entry") or []
+                        if isinstance(entries, dict):
+                            entries = [entries]
+                        if entries:
+                            return entries
+                    Actor.log.warning(f"Proxy RSS JSON HTTP {r.status_code} (attempt={attempt+1})")
+            except Exception as exc:
+                Actor.log.warning(f"Proxy RSS error (attempt={attempt+1}): {exc}")
+
+    return []
+
+
 async def fetch_app_reviews(
-    client: httpx.AsyncClient,
+    direct_client: httpx.AsyncClient,
+    proxy_config: Any | None,
     app_id: str,
     app_meta: dict[str, Any],
     country: str,
@@ -80,22 +186,7 @@ async def fetch_app_reviews(
     for page in range(1, 11):
         if len(collected) >= max_reviews:
             break
-        url = (
-            f"https://itunes.apple.com/{country}/rss/customerreviews/"
-            f"page={page}/id={app_id}/sortby=mostrecent/json"
-        )
-        try:
-            resp = await client.get(url, timeout=20.0)
-            if resp.status_code != 200:
-                break
-            feed = resp.json().get("feed") or {}
-        except Exception as exc:
-            Actor.log.warning(f"Reviews page {page} failed for {app_id}: {exc}")
-            break
-
-        entries = feed.get("entry") or []
-        if isinstance(entries, dict):
-            entries = [entries]
+        entries = await fetch_page_entries(direct_client, proxy_config, country, app_id, page)
         if not entries:
             break
 
@@ -161,6 +252,14 @@ async def main() -> None:
         if not raw_ids and not keywords:
             raw_ids = ["6448311069"]
 
+        proxy_config = None
+        try:
+            proxy_config = await Actor.create_proxy_configuration(
+                actor_proxy_input={"useApifyProxy": True}
+            )
+        except Exception:
+            proxy_config = None
+
         total_pushed = 0
         seen_apps: set[str] = set()
 
@@ -188,7 +287,7 @@ async def main() -> None:
                     f"Extracting up to {max_reviews} reviews for {meta.get('trackName') or aid} ({country})"
                 )
                 reviews = await fetch_app_reviews(
-                    client, aid, meta, country, max_reviews, max_rating
+                    client, proxy_config, aid, meta, country, max_reviews, max_rating
                 )
                 if reviews:
                     await Actor.push_data(reviews)
