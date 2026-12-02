@@ -1,0 +1,45 @@
+{
+  "title": "Apple App Store Reviews & App Scraper Input",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "appIdsOrUrls": {
+      "title": "App Store URLs or App IDs",
+      "type": "array",
+      "description": "Apple App Store URLs (e.g., https://apps.apple.com/us/app/chatgpt/id6448311069) or numeric App IDs (e.g., 6448311069).",
+      "editor": "stringList",
+      "default": ["6448311069"],
+      "prefill": ["6448311069"]
+    },
+    "searchKeywords": {
+      "title": "Optional App Search Keywords",
+      "type": "array",
+      "description": "Search iOS apps by keyword and scrape reviews from top matching apps.",
+      "editor": "stringList",
+      "default": []
+    },
+    "country": {
+      "title": "App Store Country Code",
+      "type": "string",
+      "description": "Two-letter App Store storefront code (e.g., 'us', 'gb', 'cn', 'jp', 'de').",
+      "editor": "textfield",
+      "default": "us"
+    },
+    "maxReviewsPerApp": {
+      "title": "Max Reviews per App",
+      "type": "integer",
+      "description": "Maximum number of recent reviews to extract per app (Apple RSS provides up to 500 per storefront).",
+      "default": 25,
+      "minimum": 1,
+      "maximum": 500
+    },
+    "maxRatingFilter": {
+      "title": "Max Star Rating Filter (1–5)",
+      "type": "integer",
+      "description": "Set to 2 or 3 to extract only negative/pain-point reviews for competitor analysis. Default 5 includes all ratings.",
+      "default": 5,
+      "minimum": 1,
+      "maximum": 5
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "actorSpecification": 1,
+  "fields": {},
+  "views": {
+    "overview": {
+      "title": "App Store Reviews Overview",
+      "transformation": {
+        "fields": [
+          "appName",
+          "rating",
+          "title",
+          "content",
+          "author",
+          "appVersion",
+          "updatedAt"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "appName": { "label": "App", "format": "text" },
+          "rating": { "label": "Stars", "format": "number" },
+          "title": { "label": "Review Title", "format": "text" },
+          "content": { "label": "Review Body", "format": "text" },
+          "author": { "label": "Author", "format": "text" },
+          "appVersion": { "label": "Version", "format": "text" },
+          "updatedAt": { "label": "Date", "format": "date" }
+        }
+      }
+    }
+  }
+}

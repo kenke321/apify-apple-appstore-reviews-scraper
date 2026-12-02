@@ -1,0 +1,17 @@
+{
+  "actorSpecification": 1,
+  "name": "apple-app-store-reviews-scraper",
+  "title": "Apple App Store Reviews & App Scraper",
+  "description": "Fast, zero-proxy Apple App Store Reviews & App Metadata Scraper. Search iOS apps by keyword or App ID and extract user reviews, star ratings, app versions, and AI/RAG-ready sentiment data across any country.",
+  "version": "1.0",
+  "meta": {
+    "templateId": "python-empty"
+  },
+  "input": "./input_schema.json",
+  "output": "./output_schema.json",
+  "storages": {
+    "dataset": "./dataset_schema.json"
+  },
+  "dockerfile": "../Dockerfile",
+  "readme": "../README.md"
+}
